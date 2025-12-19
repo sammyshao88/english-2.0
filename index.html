@@ -1,0 +1,216 @@
+<!DOCTYPE html>  
+<html lang="zh-CN">  
+<head>  
+    <meta charset="UTF-8">  
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">  
+    <title>英语口语精练 - 三星平板版</title>  
+    <style>  
+        :root { --primary: #007bff; --success: #28a745; --error: #dc3545; }  
+        body { font-family: sans-serif; background: #f4f7f9; display: flex; justify-content: center; padding: 20px; margin: 0; }  
+        .container { background: white; width: 100%; max-width: 600px; padding: 30px; border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); text-align: center; }  
+          
+        /* 文本显示区域 */  
+        .display-area { background: #fff; border: 2px solid #eef2f5; border-radius: 15px; padding: 25px; margin: 20px 0; min-height: 120px; }  
+          
+        #en-display { font-size: 26px; font-weight: bold; color: #333; margin-bottom: 15px; line-height: 1.5; }  
+        #zh-display { font-size: 18px; color: #666; margin-top: 10px; border-top: 1px solid #eee; padding-top: 10px; }  
+          
+        /* 隐藏功能 - 使用半透明遮罩，确保兼容性 */  
+        .is-hidden { background: #ddd !important; color: #ddd !important; border-radius: 5px; cursor: pointer; }  
+        .is-hidden * { visibility: hidden; }  
+  
+        /* 单词颜色 */  
+        .word { display: inline-block; margin: 0 4px; padding: 2px 0; border-bottom: 3px solid transparent; }  
+        .correct { color: var(--success); border-bottom-color: var(--success); }  
+        .wrong { color: var(--error); border-bottom-color: var(--error); }  
+  
+        /* 进度条 */  
+        .progress-box { width: 100%; height: 12px; background: #eee; border-radius: 6px; margin: 20px 0; overflow: hidden; }  
+        #progress-fill { width: 0%; height: 100%; background: var(--success); transition: 0.4s; }  
+  
+        /* 按钮设计 */  
+        .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }  
+        button { border: none; padding: 18px 10px; border-radius: 12px; font-size: 16px; font-weight: bold; cursor: pointer; transition: 0.2s; }  
+        button:active { transform: scale(0.98); opacity: 0.8; }  
+          
+        .btn-main { background: var(--primary); color: white; grid-column: span 2; font-size: 20px; }  
+        .btn-play { background: #e9ecef; color: #495057; }  
+        .btn-record { background: #fff3e0; color: #e65100; }  
+        .btn-action { background: #f8f9fa; border: 1px solid #ddd; font-size: 14px; }  
+  
+        #status { font-size: 16px; font-weight: bold; color: var(--primary); margin-top: 10px; height: 24px; }  
+    </style>  
+</head>  
+<body>  
+  
+<div class="container">  
+    <div style="display: flex; justify-content: space-between; color: #888;">  
+        <span id="lesson-info">第 1/5 句</span>  
+        <span>目标次数:   
+            <select id="goalSet" onchange="resetProgress()">  
+                <option value="5">5x (过关)</option>  
+                <option value="10">10x (精通)</option>  
+            </select>  
+        </span>  
+    </div>  
+  
+    <div class="display-area">  
+        <div id="en-box"><div id="en-display">Loading...</div></div>  
+        <div id="zh-box"><div id="zh-display">正在加载翻译...</div></div>  
+    </div>  
+  
+    <div class="progress-box"><div id="progress-fill"></div></div>  
+    <div id="status">准备就绪</div>  
+  
+    <div class="btn-grid">  
+        <button class="btn-main" id="micBtn" onclick="toggleMic()">🎤 开始朗读</button>  
+        <button class="btn-play" onclick="playStandard()">🔊 听范读</button>  
+        <button class="btn-record" id="playMyBtn" onclick="playMyAudio()" disabled>▶️ 听我录音</button>  
+        <button class="btn-action" onclick="toggleHide('en-box')">👁️ 隐/显英文</button>  
+        <button class="btn-action" onclick="toggleHide('zh-box')">👁️ 隐/显中文</button>  
+        <button class="btn-action" style="grid-column: span 2;" onclick="manualInput()">+ 手动输入新课文</button>  
+    </div>  
+</div>  
+  
+<script>  
+    const lessons = [  
+        {en: "Believe in yourself and keep going.", zh: "相信你自己，继续前进。"},  
+        {en: "Practice makes perfect.", zh: "熟能生巧。"},  
+        {en: "Success is the result of hard work.", zh: "成功是努力的结果。"},  
+        {en: "Everything happens for a reason.", zh: "万事皆有因。"},  
+        {en: "Never give up on your dreams.", zh: "永不放弃你的梦想。"}  
+    ];  
+  
+    let currentIdx = 0;  
+    let successCount = 0;  
+    let recorder;  
+    let audioChunks = [];  
+    let myAudioUrl = null;  
+  
+    // 解决安卓端语音引擎唤醒问题  
+    let synth = window.speechSynthesis;  
+    function initVoices() { synth.getVoices(); }  
+    if (synth.onvoiceschanged !== undefined) { synth.onvoiceschanged = initVoices; }  
+  
+    function loadLesson() {  
+        const item = lessons[currentIdx];  
+        document.getElementById('en-display').innerHTML = item.en.split(' ').map(w => `<span class="word">${w}</span>`).join(' ');  
+        document.getElementById('zh-display').innerText = item.zh;  
+        document.getElementById('lesson-info').innerText = `第 ${currentIdx + 1}/${lessons.length} 句`;  
+        successCount = 0;  
+        updateProgress();  
+        document.getElementById('playMyBtn').disabled = true;  
+    }  
+  
+    function updateProgress() {  
+        const goal = parseInt(document.getElementById('goalSet').value);  
+        document.getElementById('progress-fill').style.width = (successCount / goal * 100) + '%';  
+        document.getElementById('status').innerText = `当前进度: ${successCount} / ${goal}`;  
+    }  
+  
+    // 范读功能  
+    function playStandard() {  
+        synth.cancel();   
+        const msg = new SpeechSynthesisUtterance(lessons[currentIdx].en);  
+        msg.lang = 'en-US';  
+        msg.rate = 0.85;  
+        // 三星平板通常支持多种语音，这里强制指定英文  
+        synth.speak(msg);  
+    }  
+  
+    // 隐藏/显示切换  
+    function toggleHide(id) {  
+        document.getElementById(id).classList.toggle('is-hidden');  
+    }  
+  
+    // 录音识别  
+    async function toggleMic() {  
+        const btn = document.getElementById('micBtn');  
+        if (btn.innerText === "🎤 开始朗读") {  
+            try {  
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });  
+                recorder = new MediaRecorder(stream);  
+                audioChunks = [];  
+                recorder.ondataavailable = e => audioChunks.push(e.data);  
+                recorder.onstop = () => {  
+                    myAudioUrl = URL.createObjectURL(new Blob(audioChunks));  
+                    document.getElementById('playMyBtn').disabled = false;  
+                };  
+  
+                const SpeechAPI = window.SpeechRecognition || window.webkitSpeechRecognition;  
+                const recognition = new SpeechAPI();  
+                recognition.lang = 'en-US';  
+                  
+                recognition.onstart = () => {  
+                    btn.innerText = "🛑 停止评分";  
+                    btn.style.background = "#dc3545";  
+                    recorder.start();  
+                };  
+  
+                recognition.onresult = (e) => {  
+                    const result = e.results[0][0].transcript.toLowerCase();  
+                    checkPronunciation(result);  
+                };  
+  
+                recognition.onend = () => {  
+                    btn.innerText = "🎤 开始朗读";  
+                    btn.style.background = "#007bff";  
+                    if(recorder.state !== 'inactive') recorder.stop();  
+                };  
+  
+                recognition.start();  
+            } catch (err) {  
+                alert("请开启麦克风权限！");  
+            }  
+        }  
+    }  
+  
+    function checkPronunciation(said) {  
+        const target = lessons[currentIdx].en.toLowerCase().replace(/[.,!?;]/g,'');  
+        const targetWords = target.split(' ');  
+        const saidWords = said.split(' ');  
+        const spans = document.querySelectorAll('.word');  
+          
+        let corrects = 0;  
+        targetWords.forEach((word, i) => {  
+            if (saidWords.includes(word)) {  
+                spans[i].className = 'word correct';  
+                corrects++;  
+            } else {  
+                spans[i].className = 'word wrong';  
+            }  
+        });  
+  
+        if ((corrects / targetWords.length) >= 0.75) {  
+            successCount++;  
+            document.getElementById('status').innerText = "太棒了！正确率高！";  
+        } else {  
+            document.getElementById('status').innerText = "没听清，请大声并清晰一点";  
+        }  
+        updateProgress();  
+  
+        if (successCount >= document.getElementById('goalSet').value) {  
+            setTimeout(() => {  
+                currentIdx = (currentIdx + 1) % lessons.length;  
+                loadLesson();  
+            }, 1500);  
+        }  
+    }  
+  
+    function playMyAudio() { if(myAudioUrl) new Audio(myAudioUrl).play(); }  
+  
+    function manualInput() {  
+        const en = prompt("请输入英文:");  
+        const zh = prompt("请输入翻译:");  
+        if (en && zh) {  
+            lessons[currentIdx] = {en, zh};  
+            loadLesson();  
+        }  
+    }  
+  
+    function resetProgress() { successCount = 0; updateProgress(); }  
+  
+    window.onload = loadLesson;  
+</script>  
+</body>  
+</html>  
